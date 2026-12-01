@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Clang AST</title>
+    <link rel="stylesheet" href="ast-assets/vis-network.css">
+    <style>
+        body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem);
+            height: 100vh;
+            margin: 0;
+            font-family: system-ui, sans-serif;
+        }
+
+        #ast-network {
+            min-height: 0;
+        }
+
+        aside {
+            overflow: auto;
+            padding: 1rem;
+            border-inline-start: 1px solid #cbd5e1;
+            background: #f8fafc;
+        }
+
+        aside h2 {
+            margin: 0;
+            font-size: 1rem;
+        }
+
+        #node-details {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        @media (max-width: 720px) {
+            body {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: minmax(0, 1fr) 30vh;
+            }
+        }
+    </style>
+</head>
+<body>
+    <main id="ast-network" aria-label="Clang AST graph"></main>
+    <aside aria-labelledby="node-details-heading">
+        <h2 id="node-details-heading">노드 상세</h2>
+        <pre id="node-details" aria-live="polite">노드를 선택하세요.</pre>
+    </aside>
+
+    <script src="ast-assets/vis-network.min.js"></script>
+    <script src="ast-assets/graph-data.js"></script>
+    <script>
+        const nodes = new vis.DataSet(astGraph.nodes);
+        const edges = new vis.DataSet(astGraph.edges);
+        const options = {
+            layout: {
+                hierarchical: {
+                    enabled: true,
+                    direction: "UD",
+                    sortMethod: "directed",
+                    shakeTowards: "roots",
+                    levelSeparation: 78,
+                    nodeSpacing: 146,
+                },
+            },
+            physics: { enabled: false },
+            interaction: { dragView: true, zoomView: true, tooltipDelay: 450 },
+            nodes: {
+                shape: "box",
+                font: { size: 12 },
+                margin: 6,
+                widthConstraint: { maximum: 128 },
+            },
+            edges: {
+                smooth: false,
+                color: { color: "#64748b", inherit: false },
+                arrows: { to: { enabled: true, scaleFactor: 0.55 } },
+            },
+        };
+
+        const container = document.getElementById("ast-network");
+        const network = new vis.Network(container, { nodes, edges }, options);
+
+        const panel = document.getElementById("node-details");
+        const emptyMessage = panel.textContent;
+
+        network.on("select", ({ nodes: selected }) => {
+            const node = selected.length ? nodes.get(selected[0]) : null;
+            panel.textContent = node
+                ? JSON.stringify(node.details, null, 2)
+                : emptyMessage;
+        });
+    </script>
+</body>
+</html>
