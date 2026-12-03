@@ -7,26 +7,36 @@ from pathlib import Path
 import networkx as nx
 from pyvis.network import Network
 
-def ast_to_graph(ast: dict) -> nx.DiGraph:
-    """Convert Clang AST inner relationships to parent-to-child edges.
+from expressions import EXPRS
 
-    Clang IDs identify nodes; anonymous nodes use their AST path. Other
-    fields (including declaration references) remain node attributes.
+
+def ast_to_graph(ast: dict) -> nx.DiGraph:
+    """Build a graph with the AST root and nodes whose kind is in EXPRS.
+
+    Traverse omitted nodes and attach their retained descendants to the
+    nearest retained ancestor. Each edge's child_index identifies the first
+    AST child on that path. Clang IDs and node attributes are preserved,
+    and nodes without an ID use their original AST path.
     """
     graph = nx.DiGraph()
     stack = [(ast, None, "root", 0)]
     while stack:
         node, parent_id, path, child_index = stack.pop()
-        node_id = node.get("id") or f"anonymous:{path}"
-        attributes = {key: value for key, value in node.items() if key != "inner"}
-        graph.add_node(node_id, **attributes)
-        if parent_id is None:
-            graph.graph["root"] = node_id
-        else:
-            graph.add_edge(parent_id, node_id, child_index=child_index)
+        keep_node = parent_id is None or node.get("kind") in EXPRS
+        if keep_node:
+            node_id = node.get("id") or f"anonymous:{path}"
+            attributes = {key: value for key, value in node.items() if key != "inner"}
+            graph.add_node(node_id, **attributes)
+            if parent_id is None:
+                graph.graph["root"] = node_id
+            else:
+                graph.add_edge(parent_id, node_id, child_index=child_index)
+            parent_id = node_id
+
         children = node.get("inner", [])
         for index in reversed(range(len(children))):
-            stack.append((children[index], node_id, f"{path}/{index}", index))
+            edge_index = index if keep_node else child_index
+            stack.append((children[index], parent_id, f"{path}/{index}", edge_index))
     return graph
 
 
