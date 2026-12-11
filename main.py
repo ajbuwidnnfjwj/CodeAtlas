@@ -10,26 +10,34 @@ from pyvis.network import Network
 from expressions import EXPRS
 
 
-def ast_to_graph(ast: dict) -> nx.DiGraph:
-    """Build a graph with the AST root and nodes whose kind is in EXPRS.
+def node_name(node: dict) -> str | None:
+    return node.get("name") or node.get("referencedDecl", {}).get("name")
 
-    Traverse omitted nodes and attach their retained descendants to the
-    nearest retained ancestor. Each edge's child_index identifies the first
-    AST child on that path. Clang IDs and node attributes are preserved,
-    and nodes without an ID use their original AST path.
+
+def ast_to_graph(ast: dict, *, named_only: bool = False) -> nx.DiGraph:
+    """AST 루트와 종류가 EXPRS에 포함된 노드로 그래프를 만든다.
+
+    named_only가 참이면 선언 이름이나 참조 대상 이름이 있는 노드만 남긴다.
+    생략된 노드도 탐색하며, 남긴 노드는 가장 가까운 조상 중 그래프에 남긴
+    노드에 연결한다. 각 간선의 child_index는 해당 경로에서 처음 만나는
+    AST 자식의 인덱스다. Clang ID와 노드 속성은 보존하며,
+    ID가 없는 노드는 원래 AST 경로로 구분한다.
     """
     graph = nx.DiGraph()
     stack = [(ast, None, "root", 0)]
     while stack:
         node, parent_id, path, child_index = stack.pop()
-        keep_node = parent_id is None or node.get("kind") in EXPRS
+        is_root = path == "root"
+        keep_node = is_root or node.get("kind") in EXPRS
+        if named_only:
+            keep_node = keep_node and bool(node_name(node))
         if keep_node:
             node_id = node.get("id") or f"anonymous:{path}"
             attributes = {key: value for key, value in node.items() if key != "inner"}
             graph.add_node(node_id, **attributes)
-            if parent_id is None:
+            if is_root:
                 graph.graph["root"] = node_id
-            else:
+            elif parent_id is not None:
                 graph.add_edge(parent_id, node_id, child_index=child_index)
             parent_id = node_id
 
@@ -61,21 +69,21 @@ if __name__ == "__main__":
 
     net = Network(directed=True)
 
-    for node_id, attrs in graph.nodes(data=True):
-        print(node_id, attrs)
+    display_graph = ast_to_graph(ast, named_only=True)
+    for node_id, attrs in display_graph.nodes(data=True):
         kind = attrs.get("kind", "Unknown")
-        name = attrs.get("name") or attrs.get("referencedDecl", {}).get("name")
+        name = node_name(attrs)
         type_name = attrs.get("type", {}).get("qualType")
         tooltip = " · ".join(part for part in (kind, name, type_name) if part)
         net.add_node(
             node_id,
-            label=f"{kind}\n{name}" if name else kind,
+            label=name,
             title=tooltip,
             group=kind,
             details=attrs
         )
 
-    for parent, child in graph.edges:
+    for parent, child in display_graph.edges:
         net.add_edge(parent, child)
 
     html_path = (output_dir / "ast.html").resolve()

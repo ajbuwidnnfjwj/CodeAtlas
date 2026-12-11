@@ -4,6 +4,8 @@ CodeAtlas는 Clang이 생성한 AST JSON을 NetworkX 방향 그래프로 변환�
 
 ## 빠른 시작
 
+브라우저 그래프에는 선언 이름이나 참조 대상 이름이 있는 노드만 표시됩니다. 이름 없는 중간 노드를 건너뛰고 가장 가까운 표시 대상 조상에 연결합니다.
+
 [uv](https://docs.astral.sh/uv/)와 Python 3.12 이상을 사용합니다. 저장소 루트에서 다음 명령을 실행하세요. `uv`가 NetworkX와 PyVis 의존성을 설치합니다.
 
 ```powershell
