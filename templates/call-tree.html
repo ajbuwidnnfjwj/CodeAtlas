@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>함수 호출 트리</title>
+    <link rel="stylesheet" href="ast-assets/vis-network.css">
+    <style>
+        body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem);
+            height: 100vh;
+            margin: 0;
+            font-family: system-ui, sans-serif;
+        }
+
+        #call-network {
+            min-height: 0;
+        }
+
+        aside {
+            overflow: auto;
+            padding: 1rem;
+            border-inline-start: 1px solid #cbd5e1;
+            background: #f8fafc;
+        }
+
+        aside h2 {
+            margin: 0;
+            font-size: 1rem;
+        }
+
+        .legend {
+            display: grid;
+            gap: 0.25rem;
+            margin: 0.75rem 0;
+            padding: 0;
+            list-style: none;
+            font-size: 0.875rem;
+        }
+
+        .swatch {
+            display: inline-block;
+            width: 0.9rem;
+            height: 0.9rem;
+            margin-inline-end: 0.4rem;
+            vertical-align: -0.1rem;
+            border: 2px solid;
+            border-radius: 3px;
+        }
+
+        #node-details {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        @media (max-width: 720px) {
+            body {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: minmax(0, 1fr) 30vh;
+            }
+        }
+    </style>
+</head>
+<body>
+    <main id="call-network" aria-label="함수 호출 트리"></main>
+    <aside aria-labelledby="node-details-heading">
+        <h2 id="node-details-heading">함수 상세</h2>
+        <p id="graph-help">위에서 아래로 "caller → callee"입니다. 노드를 클릭하면 상세가 보이고, 더블클릭하면 그 아래 가지를 접거나 펼칩니다.</p>
+        <ul class="legend">
+            <li><span class="swatch" style="background:#fef3c7;border-color:#d97706"></span>main</li>
+            <li><span class="swatch" style="background:#dbeafe;border-color:#2563eb"></span>정의가 있는 함수</li>
+            <li><span class="swatch" style="background:#fee2e2;border-color:#dc2626;border-style:dashed"></span>재귀 호출 (더 펼치지 않음)</li>
+            <li><span class="swatch" style="background:#f1f5f9;border-color:#94a3b8"></span>라이브러리 등 외부 함수</li>
+            <li><span class="swatch" style="background:#e2e8f0;border-color:#475569;border-width:4px"></span>접힌 가지</li>
+        </ul>
+        <pre id="node-details" aria-live="polite">노드를 선택하세요.</pre>
+    </aside>
+
+    <script src="ast-assets/vis-network.min.js"></script>
+    <script src="ast-assets/call-tree-data.js"></script>
+    <script>
+        const STYLE = {
+            root: { background: "#fef3c7", border: "#d97706" },
+            normal: { background: "#dbeafe", border: "#2563eb" },
+            recursive: { background: "#fee2e2", border: "#dc2626" },
+            external: { background: "#f1f5f9", border: "#94a3b8" },
+        };
+
+        const children = new Map(callTree.nodes.map(node => [node.id, []]));
+        for (const edge of callTree.edges) children.get(edge.from).push(edge.to);
+
+        const nodes = new vis.DataSet(callTree.nodes.map(node => {
+            const style = node.id === callTree.root ? "root"
+                : node.recursive ? "recursive"
+                : node.external ? "external"
+                : "normal";
+            return {
+                ...node,
+                style,
+                color: STYLE[style],
+                shapeProperties: { borderDashes: node.recursive ? [4, 3] : false },
+            };
+        }));
+        const edges = new vis.DataSet(callTree.edges);
+
+        const help = document.getElementById("graph-help");
+        if (callTree.root === null) {
+            help.textContent = "main 함수 정의를 찾을 수 없습니다.";
+        } else if (callTree.truncated) {
+            help.textContent += " 노드가 너무 많아 일부만 표시했습니다.";
+        }
+
+        const options = {
+            layout: {
+                hierarchical: {
+                    enabled: true,
+                    direction: "UD",
+                    sortMethod: "directed",
+                    shakeTowards: "roots",
+                    levelSeparation: 90,
+                    nodeSpacing: 170,
+                },
+            },
+            physics: { enabled: false },
+            interaction: { dragView: true, zoomView: true, tooltipDelay: 300 },
+            nodes: {
+                shape: "box",
+                font: { size: 14 },
+                margin: 8,
+                widthConstraint: { maximum: 180 },
+            },
+            edges: {
+                smooth: false,
+                color: { color: "#64748b", inherit: false },
+                font: { size: 11, align: "horizontal", background: "#ffffff" },
+                arrows: { to: { enabled: true, scaleFactor: 0.6 } },
+            },
+        };
+
+        const container = document.getElementById("call-network");
+        const network = new vis.Network(container, { nodes, edges }, options);
+        network.once("afterDrawing", () => network.fit());
+
+        const collapsed = new Set();
+        function setSubtreeHidden(id, hidden) {
+            const updates = [];
+            const pending = [...children.get(id)];
+            while (pending.length) {
+                const child = pending.pop();
+                updates.push({ id: child, hidden });
+                // 펼칠 때 안쪽에서 따로 접어 둔 가지는 그대로 둔다.
+                if (!hidden && collapsed.has(child)) continue;
+                pending.push(...children.get(child));
+            }
+            nodes.update(updates);
+        }
+
+        network.on("doubleClick", ({ nodes: clicked }) => {
+            const id = clicked[0];
+            if (id === undefined || !children.get(id).length) return;
+            const node = nodes.get(id);
+            const hide = !collapsed.has(id);
+            if (hide) collapsed.add(id); else collapsed.delete(id);
+            setSubtreeHidden(id, hide);
+            nodes.update({
+                id,
+                borderWidth: hide ? 4 : 1,
+                label: hide ? `${node.name} (+${children.get(id).length})` : node.name,
+            });
+        });
+
+        const panel = document.getElementById("node-details");
+        const emptyMessage = panel.textContent;
+        network.on("select", ({ nodes: selected }) => {
+            const node = selected.length ? nodes.get(selected[0]) : null;
+            panel.textContent = node
+                ? JSON.stringify(node.details, null, 2)
+                : emptyMessage;
+        });
+    </script>
+</body>
+</html>

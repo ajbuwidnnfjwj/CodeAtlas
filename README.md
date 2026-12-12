@@ -2,9 +2,25 @@
 
 CodeAtlas는 Clang이 생성한 AST JSON을 NetworkX 방향 그래프로 변환하고, 브라우저에서 탐색할 수 있는 트리형 화면을 생성합니다. 그래프를 확대하거나 이동할 수 있고, 노드를 클릭하면 오른쪽 패널에서 이름, 타입, 소스 위치 등 해당 노드의 AST 속성을 JSON으로 확인할 수 있습니다.
 
-## 빠른 시작
+## 함수 호출 트리
 
-브라우저 그래프에는 선언 이름이나 참조 대상 이름이 있는 노드만 표시됩니다. 이름 없는 중간 노드를 건너뛰고 가장 가까운 표시 대상 조상에 연결합니다.
+`uv run main.py`를 실행하면 기본으로 `output/calls.html`이 열립니다. 함수만 노드로 두고 "어떤 함수가 어떤 함수를 부르는지"를 `main`을 루트로 하는 트리로 그립니다. 노드를 클릭하면 함수 이름, 타입, 정의 위치가 보이고, 더블클릭하면 그 아래 가지를 접거나 펼칩니다.
+
+- 같은 함수를 여러 함수에서 부르면 각 호출자 아래에 따로 나타납니다. 한 함수 안에서 같은 함수를 여러 번 부르면 노드 하나로 합치고 간선에 `×2`처럼 횟수를 적습니다.
+- 재귀나 상호 재귀로 이미 경로에 있는 함수를 다시 부르면 빨간 점선 노드로 표시하고 더 펼치지 않습니다.
+- 일반 함수, 멤버 함수, 연산자 오버로드, 생성자, 템플릿 인스턴스, 직접 호출한 람다를 셉니다. 람다는 `lambda (line N)`으로 표시합니다. 다른 함수에 인자로 넘긴 람다나 함수 포인터·가상 함수를 통한 간접 호출은 아직 따라가지 않습니다.
+- 표준 라이브러리 같은 외부 함수는 기본으로 숨깁니다. `--include-library`를 붙이면 회색 잎 노드로 보여 줍니다.
+- 예전 AST 트리 화면은 `uv run main.py --view ast`로 열 수 있습니다. 두 화면 파일은 실행할 때마다 함께 생성됩니다.
+
+여러 경우를 담은 예제는 [examples/calls.cpp](examples/calls.cpp)입니다.
+
+```powershell
+uv run main.py examples/calls-ast.json
+```
+
+## AST 트리 화면
+
+브라우저 그래프는 `main` 함수 가지에서 시작합니다. 파란색 호출 노드를 클릭하면 해당 호출 아래에 함수 정의의 가지가 펼쳐집니다. 같은 함수를 여러 곳에서 호출하면 각 호출 위치에서 따로 펼칠 수 있습니다. 브라우저에는 선언 이름이나 참조 대상 이름이 있는 노드만 표시됩니다.
 
 [uv](https://docs.astral.sh/uv/)와 Python 3.12 이상을 사용합니다. 저장소 루트에서 다음 명령을 실행하세요. `uv`가 NetworkX와 PyVis 의존성을 설치합니다.
 
@@ -52,8 +68,10 @@ for child in graph.successors(root):
 | 경로 | 역할 |
 | --- | --- |
 | [main.py](main.py) | AST를 NetworkX 그래프로 변환하고 브라우저용 파일을 생성합니다. |
+| [callgraph.py](callgraph.py) | AST에서 함수 정의와 호출 관계를 찾아 `main`을 루트로 하는 호출 트리를 만듭니다. |
+| [templates/call-tree.html](templates/call-tree.html) | 함수 호출 트리 화면을 정의합니다. |
 | [examples/](examples/) | 샘플 C++ 소스와 해당 Clang AST JSON을 담습니다. |
 | [templates/ast-view.html](templates/ast-view.html) | 트리 배치, 화면 스타일, 노드 선택 동작을 정의합니다. |
-| `output/` | 실행할 때 생성되는 HTML, 그래프 JSON, 브라우저용 에셋을 담습니다. |
+| `output/` | 실행할 때 생성되는 HTML(`calls.html`, `ast.html`), 그래프 JSON(`calls.graph.json`, `ast.graph.json`), 브라우저용 에셋을 담습니다. |
 
 노드를 클릭했을 때 표시할 항목을 바꾸려면 `templates/ast-view.html`의 `network.on("select", ...)` 안에서 `node.details`를 출력하는 부분을 편집하세요. 그런 다음 `uv run main.py`를 다시 실행하면 변경한 화면이 생성됩니다.
