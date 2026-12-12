@@ -47,14 +47,57 @@
     <main id="ast-network" aria-label="Clang AST graph"></main>
     <aside aria-labelledby="node-details-heading">
         <h2 id="node-details-heading">노드 상세</h2>
+        <p id="graph-help">파란색 호출 노드를 클릭하면 함수 가지가 펼쳐집니다.</p>
         <pre id="node-details" aria-live="polite">노드를 선택하세요.</pre>
     </aside>
 
     <script src="ast-assets/vis-network.min.js"></script>
     <script src="ast-assets/graph-data.js"></script>
     <script>
-        const nodes = new vis.DataSet(astGraph.nodes);
-        const edges = new vis.DataSet(astGraph.edges);
+        const nodes = new vis.DataSet();
+        const edges = new vis.DataSet();
+        const sourceNodes = new Map(astGraph.nodes.map(node => [node.id, node]));
+        const children = new Map(astGraph.nodes.map(node => [node.id, []]));
+        for (const edge of astGraph.edges) {
+            children.get(edge.from).push(edge.to);
+        }
+
+        let nextId = 0;
+        function addBranch(root, parent = null) {
+            const copies = new Map();
+            const pending = [root];
+            while (pending.length) {
+                const id = pending.pop();
+                if (copies.has(id)) continue;
+                copies.set(id, ++nextId);
+                pending.push(...children.get(id));
+            }
+
+            const branchNodes = [];
+            const branchEdges = [];
+            for (const [id, copyId] of copies) {
+                const copy = { ...sourceNodes.get(id), id: copyId };
+                if (copy.callTarget) {
+                    copy.color = { background: "#dbeafe", border: "#2563eb" };
+                    copy.title += " · 클릭하여 함수 펼치기";
+                }
+                branchNodes.push(copy);
+                for (const child of children.get(id)) {
+                    branchEdges.push({ from: copyId, to: copies.get(child) });
+                }
+            }
+            if (parent !== null) {
+                branchEdges.push({ from: parent, to: copies.get(root) });
+            }
+            nodes.add(branchNodes);
+            edges.add(branchEdges);
+        }
+
+        if (astGraph.main) {
+            addBranch(astGraph.main);
+        } else {
+            document.getElementById("graph-help").textContent = "main 함수 정의를 찾을 수 없습니다.";
+        }
         const options = {
             layout: {
                 hierarchical: {
@@ -86,6 +129,16 @@
 
         const panel = document.getElementById("node-details");
         const emptyMessage = panel.textContent;
+        const expanded = new Set();
+
+        network.on("click", ({ nodes: clicked }) => {
+            const id = clicked[0];
+            const node = clicked.length ? nodes.get(id) : null;
+            if (node?.callTarget && !expanded.has(id)) {
+                addBranch(node.callTarget, id);
+                expanded.add(id);
+            }
+        });
 
         network.on("select", ({ nodes: selected }) => {
             const node = selected.length ? nodes.get(selected[0]) : null;
