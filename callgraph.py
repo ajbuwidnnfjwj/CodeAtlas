@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 import networkx as nx
@@ -59,6 +60,10 @@ class Function:
         return self.qualified_name
 
     @property
+    def expandable(self) -> bool:
+        return self.body is not None and not self.is_implicit and not self.is_system
+
+    @property
     def is_system(self) -> bool:
         return bool(self.file) and any(m in self.file for m in SYSTEM_PATH_MARKERS)
 
@@ -104,6 +109,10 @@ def _callee_decl(call: dict) -> str | None:
     node = children[0]
     while node.get("kind") in WRAPPER_KINDS and node.get("inner"):
         node = node["inner"][0]
+    return referenced_id(node)
+
+
+def referenced_id(node: dict) -> str | None:
     if node.get("kind") == "DeclRefExpr":
         return node.get("referencedDecl", {}).get("id")
     if node.get("kind") == "MemberExpr":
@@ -274,11 +283,9 @@ def build_call_tree(
     def visible(function: Function | None) -> bool:
         if function is None:
             return False
-        if include_library:
-            return True
-        return function.body is not None and not function.is_implicit and not function.is_system
+        return include_library or function.expandable
 
-    def add_node(function: Function, *, recursive: bool = False, expandable: bool = True) -> int:
+    def add_node(function: Function, *, recursive: bool = False) -> int:
         node_id = tree.number_of_nodes()
         tree.add_node(
             node_id,
@@ -289,7 +296,7 @@ def build_call_tree(
             file=function.file,
             line=function.line,
             recursive=recursive,
-            external=not expandable,
+            external=function is not main and not function.expandable,
         )
         return node_id
 
@@ -298,30 +305,20 @@ def build_call_tree(
     stack = [(root, main, (main.id,))]
     while stack:
         parent, function, path = stack.pop()
-        counts: dict[str, int] = {}
-        order: list[str] = []
-        for decl_id in function.calls:
-            callee = index.definition(decl_id)
-            if not visible(callee):
-                continue
-            if callee.id not in counts:
-                order.append(callee.id)
-                counts[callee.id] = 0
-            counts[callee.id] += 1
-
+        counts = Counter(
+            callee.id for decl_id in function.calls
+            if visible(callee := index.definition(decl_id))
+        )
         children = []
-        for callee_id in order:
+        for callee_id, count in counts.items():
             if tree.number_of_nodes() >= max_nodes:
                 tree.graph["truncated"] = True
                 break
             callee = index.functions[callee_id]
             recursive = callee_id in path
-            expandable = (
-                callee.body is not None and not callee.is_system and not callee.is_implicit
-            )
-            child = add_node(callee, recursive=recursive, expandable=expandable)
-            tree.add_edge(parent, child, calls=counts[callee_id], order=len(children))
-            if expandable and not recursive:
+            child = add_node(callee, recursive=recursive)
+            tree.add_edge(parent, child, calls=count, order=len(children))
+            if callee.expandable and not recursive:
                 children.append((child, callee, (*path, callee_id)))
         stack.extend(reversed(children))
     return tree

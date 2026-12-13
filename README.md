@@ -67,7 +67,10 @@ for child in graph.successors(root):
 
 | 경로 | 역할 |
 | --- | --- |
-| [main.py](main.py) | AST를 NetworkX 그래프로 변환하고 브라우저용 파일을 생성합니다. |
+| [main.py](main.py) | CLI 옵션을 읽고 분석, 저장, 화면 생성과 브라우저 실행을 조율합니다. |
+| [ast_graph.py](ast_graph.py) | AST를 NetworkX 그래프로 변환하고 호출 위치에 연결할 함수 정의를 찾습니다. |
+| [storage.py](storage.py) | AST JSON을 읽고 그래프 JSON과 화면용 데이터 파일을 저장합니다. |
+| [renderer.py](renderer.py) | 두 화면의 노드와 간선을 구성하고 HTML과 정적 리소스를 준비합니다. |
 | [callgraph.py](callgraph.py) | AST에서 함수 정의와 호출 관계를 찾아 `main`을 루트로 하는 호출 트리를 만듭니다. |
 | [templates/call-tree.html](templates/call-tree.html) | 함수 호출 트리 화면을 정의합니다. |
 | [examples/](examples/) | 샘플 C++ 소스와 해당 Clang AST JSON을 담습니다. |
