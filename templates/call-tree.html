@@ -140,6 +140,9 @@
 
         const container = document.getElementById("call-network");
         const network = new vis.Network(container, { nodes, edges }, options);
+        // 초기 트리 배치 후 계층 레이아웃이 고정한 Y축을 해제한다.
+        network.setOptions({ layout: { hierarchical: false }, physics: false });
+        nodes.update(nodes.getIds().map(id => ({ id, fixed: false })));
         network.once("afterDrawing", () => network.fit());
 
         const collapsed = new Set();

@@ -126,6 +126,27 @@
 
         const container = document.getElementById("ast-network");
         const network = new vis.Network(container, { nodes, edges }, options);
+        function unlockLayout() {
+            network.setOptions({ layout: { hierarchical: false }, physics: false });
+            nodes.update(nodes.getIds().map(id => ({ id, fixed: false })));
+        }
+        unlockLayout();
+
+        function expandBranch(target, parent) {
+            const previous = network.getPositions();
+            addBranch(target, parent);
+            // 새 가지를 정렬한 뒤, 사용자가 옮긴 부모 위치에 맞춰 붙인다.
+            network.setOptions({ layout: { hierarchical: true } });
+            const anchor = network.getPosition(parent);
+            const dx = previous[parent].x - anchor.x;
+            const dy = previous[parent].y - anchor.y;
+            unlockLayout();
+            for (const id of nodes.getIds()) {
+                const pos = previous[id] ?? network.getPosition(id);
+                if (previous[id]) network.moveNode(id, pos.x, pos.y);
+                else network.moveNode(id, pos.x + dx, pos.y + dy);
+            }
+        }
 
         const panel = document.getElementById("node-details");
         const emptyMessage = panel.textContent;
@@ -135,7 +156,7 @@
             const id = clicked[0];
             const node = clicked.length ? nodes.get(id) : null;
             if (node?.callTarget && !expanded.has(id)) {
-                addBranch(node.callTarget, id);
+                expandBranch(node.callTarget, id);
                 expanded.add(id);
             }
         });
