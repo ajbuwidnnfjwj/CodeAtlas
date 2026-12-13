@@ -14,9 +14,29 @@
             font-family: system-ui, sans-serif;
         }
 
-        #call-network {
+        main {
             min-height: 0;
         }
+
+        .views {
+            display: flex;
+            padding: 4px;
+            background: #e2e8f0;
+            border-radius: 9px;
+            margin-bottom: 1rem;
+        }
+        .views button {
+            flex: 1;
+            padding: 0.5rem;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #334155;
+            cursor: pointer;
+            font: inherit;
+            font-weight: 600;
+        }
+        .views button[aria-pressed="true"] { background: #1d4ed8; color: white; }
 
         aside {
             overflow: auto;
@@ -64,7 +84,12 @@
 </head>
 <body>
     <main id="call-network" aria-label="함수 호출 트리"></main>
+    <main id="dag-network" aria-label="함수 호출 DAG" hidden></main>
     <aside aria-labelledby="node-details-heading">
+        <div class="views" role="group" aria-label="호출 그래프 보기">
+            <button aria-pressed="true" aria-controls="call-network">트리</button>
+            <button aria-pressed="false" aria-controls="dag-network">DAG</button>
+        </div>
         <h2 id="node-details-heading">함수 상세</h2>
         <p id="graph-help">위에서 아래로 "caller → callee"입니다. 노드를 클릭하면 상세가 보이고, 더블클릭하면 그 아래 가지를 접거나 펼칩니다.</p>
         <ul class="legend">
@@ -72,7 +97,7 @@
             <li><span class="swatch" style="background:#dbeafe;border-color:#2563eb"></span>정의가 있는 함수</li>
             <li><span class="swatch" style="background:#fee2e2;border-color:#dc2626;border-style:dashed"></span>재귀 호출 (더 펼치지 않음)</li>
             <li><span class="swatch" style="background:#f1f5f9;border-color:#94a3b8"></span>라이브러리 등 외부 함수</li>
-            <li><span class="swatch" style="background:#e2e8f0;border-color:#475569;border-width:4px"></span>접힌 가지</li>
+            <li id="fold-key"><span class="swatch" style="background:#e2e8f0;border-color:#475569;border-width:4px"></span>접힌 가지</li>
         </ul>
         <pre id="node-details" aria-live="polite">노드를 선택하세요.</pre>
     </aside>
@@ -87,29 +112,62 @@
             external: { background: "#f1f5f9", border: "#94a3b8" },
         };
 
-        const children = new Map(callTree.nodes.map(node => [node.id, []]));
-        for (const edge of callTree.edges) children.get(edge.from).push(edge.to);
-
-        const nodes = new vis.DataSet(callTree.nodes.map(node => {
-            const style = node.id === callTree.root ? "root"
-                : node.recursive ? "recursive"
-                : node.external ? "external"
-                : "normal";
-            return {
-                ...node,
-                style,
-                color: STYLE[style],
-                shapeProperties: { borderDashes: node.recursive ? [4, 3] : false },
-            };
-        }));
-        const edges = new vis.DataSet(callTree.edges);
+        function buildDag(tree) {
+            const byId = new Map(tree.nodes.map(n => [n.id, n]));
+            const functions = new Map();
+            const outgoing = new Map();
+            for (const node of tree.nodes) {
+                const key = node.details.function_id;
+                if (!functions.has(key) || functions.get(key).recursive) functions.set(key, node);
+                if (!outgoing.has(key)) outgoing.set(key, new Map());
+            }
+            // 같은 함수 본문이 여러 경로에 나타나도 호출 횟수는 한 번만 반영한다.
+            for (const edge of tree.edges) {
+                const from = byId.get(edge.from).details.function_id;
+                const to = byId.get(edge.to).details.function_id;
+                outgoing.get(from).set(to, edge);
+            }
+            if (tree.root === null) return tree;
+            const nodes = [...functions.values()];
+            const edges = [];
+            const seen = new Set(), active = new Set();
+            function enter(key) {
+                seen.add(key);
+                active.add(key);
+                return { key, iterator: outgoing.get(key).entries() };
+            }
+            // DFS 경로로 되돌아가는 간선만 재귀 잎으로 바꿔 순환을 끊는다.
+            const stack = [enter(byId.get(tree.root).details.function_id)];
+            while (stack.length) {
+                const { key, iterator } = stack.at(-1);
+                const step = iterator.next();
+                if (step.done) {
+                    active.delete(key);
+                    stack.pop();
+                    continue;
+                }
+                const [target, edge] = step.value;
+                const callee = functions.get(target);
+                let to = callee.id;
+                if (active.has(target)) {
+                    to = "recursive-" + edges.length;
+                    nodes.push({
+                        ...callee, id: to, recursive: true, label: "↩ " + callee.name,
+                        title: callee.title + " · 재귀 호출",
+                        details: { ...callee.details, recursive: true },
+                    });
+                } else if (!seen.has(target)) {
+                    stack.push(enter(target));
+                }
+                edges.push({ ...edge, from: functions.get(key).id, to });
+            }
+            return { nodes, edges };
+        }
 
         const help = document.getElementById("graph-help");
-        if (callTree.root === null) {
-            help.textContent = "main 함수 정의를 찾을 수 없습니다.";
-        } else if (callTree.truncated) {
-            help.textContent += " 노드가 너무 많아 일부만 표시했습니다.";
-        }
+        const treeHelp = help.textContent;
+        const panel = document.getElementById("node-details");
+        const emptyMessage = panel.textContent;
 
         const options = {
             layout: {
@@ -138,49 +196,85 @@
             },
         };
 
-        const container = document.getElementById("call-network");
-        const network = new vis.Network(container, { nodes, edges }, options);
-        // 초기 트리 배치 후 계층 레이아웃이 고정한 Y축을 해제한다.
-        network.setOptions({ layout: { hierarchical: false }, physics: false });
-        nodes.update(nodes.getIds().map(id => ({ id, fixed: false })));
-        network.once("afterDrawing", () => network.fit());
-
-        const collapsed = new Set();
-        function setSubtreeHidden(id, hidden) {
-            const updates = [];
-            const pending = [...children.get(id)];
-            while (pending.length) {
-                const child = pending.pop();
-                updates.push({ id: child, hidden });
-                // 펼칠 때 안쪽에서 따로 접어 둔 가지는 그대로 둔다.
-                if (!hidden && collapsed.has(child)) continue;
-                pending.push(...children.get(child));
-            }
-            nodes.update(updates);
+        function createView(container, graph) {
+            const nodes = new vis.DataSet(graph.nodes.map(node => {
+                const style = node.id === callTree.root ? "root"
+                    : node.recursive ? "recursive" : node.external ? "external" : "normal";
+                return {
+                    ...node, color: STYLE[style],
+                    shapeProperties: { borderDashes: node.recursive ? [4, 3] : false },
+                };
+            }));
+            const edges = new vis.DataSet(graph.edges.map(edge => ({ ...edge })));
+            const network = new vis.Network(container, { nodes, edges }, structuredClone(options));
+            network.setOptions({ layout: { hierarchical: false }, physics: false });
+            nodes.update(nodes.getIds().map(id => ({ id, fixed: false })));
+            network.once("afterDrawing", () => network.fit());
+            network.on("select", ({ nodes: selected }) => {
+                const node = selected.length ? nodes.get(selected[0]) : null;
+                panel.textContent = node ? JSON.stringify(node.details, null, 2) : emptyMessage;
+            });
+            if (graph === callTree) enableFolding(network, nodes);
+            return network;
         }
 
-        network.on("doubleClick", ({ nodes: clicked }) => {
-            const id = clicked[0];
-            if (id === undefined || !children.get(id).length) return;
-            const node = nodes.get(id);
-            const hide = !collapsed.has(id);
-            if (hide) collapsed.add(id); else collapsed.delete(id);
-            setSubtreeHidden(id, hide);
-            nodes.update({
-                id,
-                borderWidth: hide ? 4 : 1,
-                label: hide ? `${node.name} (+${children.get(id).length})` : node.name,
-            });
-        });
+        function enableFolding(network, nodes) {
+            const children = new Map(callTree.nodes.map(node => [node.id, []]));
+            for (const edge of callTree.edges) children.get(edge.from).push(edge.to);
+            const collapsed = new Set();
+            function setSubtreeHidden(id, hidden) {
+                const updates = [];
+                const pending = [...children.get(id)];
+                while (pending.length) {
+                    const child = pending.pop();
+                    updates.push({ id: child, hidden });
+                    // 펼칠 때 안쪽에서 따로 접어 둔 가지는 그대로 둔다.
+                    if (!hidden && collapsed.has(child)) continue;
+                    pending.push(...children.get(child));
+                }
+                nodes.update(updates);
+            }
 
-        const panel = document.getElementById("node-details");
-        const emptyMessage = panel.textContent;
-        network.on("select", ({ nodes: selected }) => {
-            const node = selected.length ? nodes.get(selected[0]) : null;
-            panel.textContent = node
-                ? JSON.stringify(node.details, null, 2)
-                : emptyMessage;
-        });
+            network.on("doubleClick", ({ nodes: clicked }) => {
+                const id = clicked[0];
+                if (id === undefined || !children.get(id).length) return;
+                const node = nodes.get(id);
+                const hide = !collapsed.has(id);
+                if (hide) collapsed.add(id); else collapsed.delete(id);
+                setSubtreeHidden(id, hide);
+                nodes.update({
+                    id,
+                    borderWidth: hide ? 4 : 1,
+                    label: hide ? `${node.name} (+${children.get(id).length})` : node.name,
+                });
+            });
+        }
+
+        const buttons = document.querySelectorAll(".views button");
+        const views = new Map();
+        function showView(button) {
+            const id = button.getAttribute("aria-controls");
+            const dag = id === "dag-network";
+            for (const item of buttons) {
+                item.setAttribute("aria-pressed", String(item === button));
+                document.getElementById(item.getAttribute("aria-controls")).hidden = item !== button;
+            }
+            document.getElementById("fold-key").hidden = dag;
+            help.textContent = dag
+                ? "같은 함수를 하나로 합칩니다. 화살표는 호출 방향이며 ↩는 순환을 끊어 표시한 재귀 호출입니다."
+                : treeHelp;
+            if (callTree.root === null) help.textContent = "main 함수 정의를 찾을 수 없습니다.";
+            if (callTree.truncated) help.textContent += " 노드가 너무 많아 일부만 표시했습니다.";
+            if (!views.has(id)) {
+                views.set(id, createView(document.getElementById(id), dag ? buildDag(callTree) : callTree));
+            }
+            const network = views.get(id);
+            network.unselectAll();
+            panel.textContent = emptyMessage;
+            network.redraw();
+        }
+        for (const button of buttons) button.onclick = () => showView(button);
+        showView(buttons[0]);
     </script>
 </body>
 </html>
